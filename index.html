@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Focus Timer</title>
+<style>
+  :root { --bg: #1a1a2e; --panel: #16213e; --accent: #e94560; --text: #eaeaea; --muted: #8d99ae; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  .card { background: var(--panel); border-radius: 16px; padding: 32px 36px; width: min(92vw, 420px); text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.4); }
+  h1 { font-size: 1.4rem; letter-spacing: .05em; margin-bottom: 4px; }
+  .mode-label { color: var(--muted); font-size: .9rem; margin-bottom: 16px; }
+  .modes { display: flex; gap: 8px; justify-content: center; margin-bottom: 20px; }
+  .modes button { background: transparent; border: 1px solid var(--muted); color: var(--text); border-radius: 999px; padding: 6px 14px; cursor: pointer; font-size: .85rem; }
+  .modes button.active { background: var(--accent); border-color: var(--accent); }
+  .time { font-size: 4.5rem; font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.1; }
+  .progress { height: 6px; background: rgba(255,255,255,.1); border-radius: 3px; margin: 20px 0; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--accent); width: 0%; transition: width .5s linear; }
+  .controls { display: flex; gap: 10px; justify-content: center; }
+  .controls button { border: none; border-radius: 10px; padding: 12px 22px; font-size: 1rem; cursor: pointer; }
+  #startBtn { background: var(--accent); color: #fff; min-width: 110px; }
+  #resetBtn { background: rgba(255,255,255,.12); color: var(--text); }
+  .stats { margin-top: 20px; color: var(--muted); font-size: .9rem; }
+  .settings { margin-top: 22px; border-top: 1px solid rgba(255,255,255,.1); padding-top: 16px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .settings label { display: block; font-size: .75rem; color: var(--muted); margin-bottom: 4px; }
+  .settings input { width: 100%; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); color: var(--text); border-radius: 8px; padding: 8px; text-align: center; font-size: 1rem; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🍅 Focus Timer</h1>
+  <div class="mode-label" id="modeLabel">Ready to focus</div>
+  <div class="modes">
+    <button data-mode="focus" class="active">Focus</button>
+    <button data-mode="short">Short Break</button>
+    <button data-mode="long">Long Break</button>
+  </div>
+  <div class="time" id="time">25:00</div>
+  <div class="progress"><div id="bar"></div></div>
+  <div class="controls">
+    <button id="startBtn">Start</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+  <div class="stats" id="stats">Completed sessions: 0</div>
+  <div class="settings">
+    <div><label>Focus (min)</label><input type="number" id="focusLen" min="1" max="180" value="25"></div>
+    <div><label>Short break (min)</label><input type="number" id="shortLen" min="1" max="60" value="5"></div>
+    <div><label>Long break (min)</label><input type="number" id="longLen" min="1" max="90" value="15"></div>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'focus-timer-settings';
+  var defaults = { focus: 25, short: 5, long: 15 };
+  var settings = defaults;
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved) settings = { focus: +saved.focus || 25, short: +saved.short || 5, long: +saved.long || 15 };
+  } catch (e) { /* fresh start */ }
+
+  var els = {
+    time: document.getElementById('time'),
+    bar: document.getElementById('bar'),
+    start: document.getElementById('startBtn'),
+    reset: document.getElementById('resetBtn'),
+    label: document.getElementById('modeLabel'),
+    stats: document.getElementById('stats'),
+    focusLen: document.getElementById('focusLen'),
+    shortLen: document.getElementById('shortLen'),
+    longLen: document.getElementById('longLen')
+  };
+  els.focusLen.value = settings.focus;
+  els.shortLen.value = settings.short;
+  els.longLen.value = settings.long;
+
+  var LABELS = { focus: 'Focus time — stay on task', short: 'Short break — stretch & breathe', long: 'Long break — well earned' };
+  var mode = 'focus';
+  var total = settings.focus * 60;
+  var remaining = total;
+  var timer = null;
+  var sessions = 0;
+
+  function fmt(s) {
+    var m = Math.floor(s / 60), sec = s % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+  }
+  function render() {
+    els.time.textContent = fmt(remaining);
+    els.bar.style.width = (100 * (1 - remaining / total)) + '%';
+    document.title = fmt(remaining) + ' · Focus Timer';
+  }
+  function beep() {
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.35, 0.7].forEach(function (delay) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.connect(g); g.connect(ctx.destination);
+        o.frequency.value = 880;
+        g.gain.setValueAtTime(0.2, ctx.currentTime + delay);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay + 0.3);
+        o.start(ctx.currentTime + delay); o.stop(ctx.currentTime + delay + 0.3);
+      });
+    } catch (e) { /* no audio */ }
+  }
+  function setMode(m) {
+    mode = m;
+    stop();
+    total = settings[m] * 60;
+    remaining = total;
+    els.label.textContent = LABELS[m];
+    document.querySelectorAll('.modes button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.mode === m);
+    });
+    render();
+  }
+  function tick() {
+    remaining--;
+    if (remaining <= 0) {
+      stop();
+      beep();
+      if (mode === 'focus') {
+        sessions++;
+        els.stats.textContent = 'Completed sessions: ' + sessions;
+        setMode(sessions % 4 === 0 ? 'long' : 'short');
+      } else {
+        setMode('focus');
+      }
+      els.label.textContent = LABELS[mode] + ' — time\'s up!';
+      return;
+    }
+    render();
+  }
+  function start() {
+    if (timer) return;
+    timer = setInterval(tick, 1000);
+    els.start.textContent = 'Pause';
+  }
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+    els.start.textContent = 'Start';
+  }
+  els.start.addEventListener('click', function () { timer ? stop() : start(); });
+  els.reset.addEventListener('click', function () {
+    stop();
+    remaining = total;
+    render();
+  });
+  document.querySelectorAll('.modes button').forEach(function (b) {
+    b.addEventListener('click', function () { setMode(b.dataset.mode); });
+  });
+  [[els.focusLen, 'focus'], [els.shortLen, 'short'], [els.longLen, 'long']].forEach(function (pair) {
+    pair[0].addEventListener('change', function () {
+      var v = Math.max(1, parseInt(pair[0].value, 10) || settings[pair[1]]);
+      settings[pair[1]] = v;
+      pair[0].value = v;
+      try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch (e) {}
+      if (pair[1] === mode) { stop(); total = v * 60; remaining = total; render(); }
+    });
+  });
+  render();
+})();
+</script>
+</body>
+</html>
